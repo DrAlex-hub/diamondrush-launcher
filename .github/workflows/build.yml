@@ -1,0 +1,43 @@
+nombre: APK Diamond Rush
+en:
+  empujar:
+  flujo_de_trabajo:
+permisos:
+  Contenido: leer
+valores predeterminados:
+  correr:
+    shell: bash
+empleos:
+  APK:
+    runs-on: ubuntu-latest
+    pasos:
+      - usos: actions/checkout@v7
+      - usos: actions/checkout@v7
+        con:
+          repositorio: nikita36078/J2ME-Loader
+          ref: 4c6da8438d9226973820b3de902f35efc225d952
+          ruta: src
+          submódulos: verdadero
+      - usos: actions/setup-java@v6
+        con:
+          distribución: temurin
+          versión de Java: '21'
+      - nombre: Aplicar parche
+        correr: |
+          prueba "$(git -C src rev-parse --short=7 HEAD)" = "4c6da84" 2>&1 | tee build.log
+          git -C src apply --verbose ../diamondrush-4c6da84.patch 2>&1 | tee -a build.log
+      - nombre: Compilar
+        directorio de trabajo: src
+        correr: |
+          chmod +x gradlew
+          ./gradlew :app:assembleOpenDebug --stacktrace 2>&1 | tee -a ../build.log
+      - usos: actions/upload-artifact@v4
+        con:
+          nombre: DiamondRush-apk
+          ruta: src/app/build/outputs/apk/open/debug/*.apk
+          if-no-files-found: error
+      - usos: actions/upload-artifact@v4
+        si: siempre()
+        con:
+          nombre: registro de compilación
+          ruta: build.log
