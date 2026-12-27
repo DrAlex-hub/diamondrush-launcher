@@ -1,0 +1,312 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 5132824..a5e7123 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -17,12 +17,12 @@ android {
+     namespace = "ru.playsoftware.j2meloader"
+ 
+     defaultConfig {
+-        applicationId = "ru.playsoftware.j2meloader"
++        applicationId = "io.github.diamondrush.launcher"
+         minSdk = libs.versions.minSdk.get().toInt()
+         targetSdk = libs.versions.targetSdk.get().toInt()
+         versionCode = 103
+         versionName = "1.9.1"
+-        resValue("string", "app_name", rootProject.name)
++        resValue("string", "app_name", "Diamond Rush")
+         vectorDrawables.useSupportLibrary = true
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+     }
+@@ -161,7 +161,7 @@ androidComponents {
+         if (variant.buildType == "debug" && variant.flavorName != "midlet") {
+             variant.resValues.put(
+                 variant.makeResValueKey("string", "app_name"),
+-                ResValue("JL-Debug", null),
++                ResValue("Diamond Rush", null),
+             )
+         }
+         val baseName = if (variant.flavorName == "midlet") {
+diff --git a/app/src/main/java/javax/microedition/lcdui/Canvas.java b/app/src/main/java/javax/microedition/lcdui/Canvas.java
+index fb026b8..451429a 100644
+--- a/app/src/main/java/javax/microedition/lcdui/Canvas.java
++++ b/app/src/main/java/javax/microedition/lcdui/Canvas.java
+@@ -18,6 +18,7 @@
+ 
+ package javax.microedition.lcdui;
+ 
++import ru.playsoftware.j2meloader.BootLog;
+ import static android.opengl.GLES20.*;
+ 
+ import android.annotation.SuppressLint;
+@@ -680,6 +681,7 @@ public abstract class Canvas extends Displayable {
+ 
+ 	// GameCanvas
+ 	protected void flushBuffer(Image image, int x, int y, int width, int height) {
++		BootLog.firstPaint();
+ 		limitFps();
+ 		if (width <= 0 || height <= 0 ||
+ 				x + width < 0 || y + height < 0 ||
+@@ -698,6 +700,7 @@ public abstract class Canvas extends Displayable {
+ 
+ 	// ExtendedImage
+ 	public void flushBuffer(Image image, int x, int y) {
++		BootLog.firstPaint();
+ 		limitFps();
+ 		synchronized (bufferLock) {
+ 			image.copyTo(offscreenCopy, x, y);
+@@ -982,7 +985,9 @@ public abstract class Canvas extends Displayable {
+ 			g.reset(l, t, r, b);
+ 			try {
+ 				paint(g);
++				BootLog.firstPaint();
+ 			} catch (Throwable e) {
++				BootLog.mark("ERROR en paint()\n" + android.util.Log.getStackTraceString(e));
+ 				Log.e(TAG, "Error in paint()", e);
+ 			}
+ 			synchronized (bufferLock) {
+diff --git a/app/src/main/java/javax/microedition/shell/MicroLoader.java b/app/src/main/java/javax/microedition/shell/MicroLoader.java
+index 8022c34..abdc5b3 100644
+--- a/app/src/main/java/javax/microedition/shell/MicroLoader.java
++++ b/app/src/main/java/javax/microedition/shell/MicroLoader.java
+@@ -17,6 +17,7 @@
+ 
+ package javax.microedition.shell;
+ 
++import ru.playsoftware.j2meloader.BootLog;
+ import static android.os.Build.VERSION.SDK_INT;
+ import static android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
+ 
+@@ -205,6 +206,7 @@ public class MicroLoader {
+ 			Log.i(TAG, "loadMIDletList main: " + mainClass + " from dex:" + dexSource.getPath());
+ 			//noinspection unchecked
+ 			Class<MIDlet> clazz = (Class<MIDlet>) loader.loadClass(mainClass);
++			BootLog.mark("clase cargada: " + mainClass);
+ 			Constructor<MIDlet> init = clazz.getDeclaredConstructor();
+ 			init.setAccessible(true);
+ 			return init.newInstance();
+diff --git a/app/src/main/java/javax/microedition/shell/MidletThread.java b/app/src/main/java/javax/microedition/shell/MidletThread.java
+index a2339c3..4497258 100644
+--- a/app/src/main/java/javax/microedition/shell/MidletThread.java
++++ b/app/src/main/java/javax/microedition/shell/MidletThread.java
+@@ -17,6 +17,7 @@
+ 
+ package javax.microedition.shell;
+ 
++import ru.playsoftware.j2meloader.BootLog;
+ import android.os.Handler;
+ import android.os.HandlerThread;
+ import android.os.Message;
+@@ -129,7 +130,10 @@ public class MidletThread extends HandlerThread implements Handler.Callback {
+ 					break;
+ 				}
+ 				try {
++					BootLog.mark("INIT " + this.mainClass);
++					BootLog.watch();
+ 					midlet = microLoader.loadMIDlet(this.mainClass);
++					BootLog.mark("MIDlet instanciado");
+ 					state = PAUSED;
+ 				} catch (Throwable t) {
+ 					throw new RuntimeException("Init midlet failed", t);
+@@ -141,7 +145,9 @@ public class MidletThread extends HandlerThread implements Handler.Callback {
+ 				}
+ 				try {
+ 					state = STARTED;
++					BootLog.mark("startApp: inicio");
+ 					midlet.startApp();
++					BootLog.mark("startApp: fin");
+ 				} catch (MIDletStateChangeException e) {
+ 					state = PAUSED;
+ 					Log.w(TAG, "Midlet doesn't want to start!", e);
+diff --git a/app/src/main/java/ru/playsoftware/j2meloader/BootLog.java b/app/src/main/java/ru/playsoftware/j2meloader/BootLog.java
+new file mode 100644
+index 0000000..0e5fe51
+--- /dev/null
++++ b/app/src/main/java/ru/playsoftware/j2meloader/BootLog.java
+@@ -0,0 +1,66 @@
++package ru.playsoftware.j2meloader;
++
++import android.util.Log;
++
++import java.io.File;
++import java.io.FileOutputStream;
++import java.nio.charset.StandardCharsets;
++import java.util.Map;
++
++import ru.playsoftware.j2meloader.config.Config;
++
++/** Registro por fases: J2ME-Loader/boot-*.log (uno por proceso). */
++public final class BootLog {
++	private static File file;
++	private static volatile boolean painted;
++
++	public static synchronized void mark(String msg) {
++		try {
++			boolean first = file == null;
++			if (first) {
++				String name = "boot-" + (EmulatorApplication.getProcessName().endsWith(":midlet") ? "midlet" : "main");
++				file = new File(Config.getEmulatorDir(), name + ".log");
++				file.renameTo(new File(Config.getEmulatorDir(), name + ".prev.log"));
++				Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
++				Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
++					mark("EXCEPCION en " + t.getName() + "\n" + Log.getStackTraceString(e));
++					if (previous != null) previous.uncaughtException(t, e);
++				});
++			}
++			Log.i("BootLog", msg);
++			try (FileOutputStream out = new FileOutputStream(file, true)) {
++				out.write((System.currentTimeMillis() + " " + msg + "\n").getBytes(StandardCharsets.UTF_8));
++				out.getFD().sync();
++			}
++		} catch (Exception e) {
++			Log.w("BootLog", "No se pudo escribir", e);
++		}
++	}
++
++	/** Si no se dibuja nada en 15 s, vuelca las pilas de todos los hilos. */
++	public static void watch() {
++		Thread thread = new Thread(() -> {
++			try {
++				Thread.sleep(15000);
++			} catch (InterruptedException e) {
++				return;
++			}
++			if (painted) return;
++			StringBuilder dump = new StringBuilder("SIN PRIMER PAINT");
++			for (Map.Entry<Thread, StackTraceElement[]> entry : Thread.getAllStackTraces().entrySet()) {
++				dump.append("\n--- ").append(entry.getKey().getName());
++				for (StackTraceElement line : entry.getValue()) dump.append("\n  at ").append(line);
++			}
++			mark(dump.toString());
++		});
++		thread.setDaemon(true);
++		thread.start();
++	}
++
++	public static void firstPaint() {
++		if (!painted) {
++			painted = true;
++			mark("primer paint");
++		}
++	}
++}
+diff --git a/app/src/main/java/ru/playsoftware/j2meloader/applist/AppsListFragment.java b/app/src/main/java/ru/playsoftware/j2meloader/applist/AppsListFragment.java
+index 65c7286..5a956e1 100644
+--- a/app/src/main/java/ru/playsoftware/j2meloader/applist/AppsListFragment.java
++++ b/app/src/main/java/ru/playsoftware/j2meloader/applist/AppsListFragment.java
+@@ -112,6 +112,8 @@ public class AppsListFragment extends Fragment implements MenuProvider {
+ 	private final AppsListAdapter adapter = new AppsListAdapter(this, this::openFolder);
+ 	private final List<AppFolder> folders = new ArrayList<>();
+ 	private Uri appUri;
++	/** Una vez por proceso, para no relanzar al volver del juego. */
++	private static boolean autoHandled;
+ 	private SharedPreferences preferences;
+ 	private AppRepository appRepository;
+ 	private Disposable searchViewDisposable;
+@@ -767,6 +769,15 @@ public class AppsListFragment extends Fragment implements MenuProvider {
+ 		if (appUri != null) {
+ 			InstallerDialog.newInstance(appUri).show(getParentFragmentManager(), "installer");
+ 			appUri = null;
++			autoHandled = true;
++		} else if (!autoHandled) {
++			autoHandled = true;
++			if (items.isEmpty()) {
++				openFileLauncher.launch(Environment.getExternalStorageDirectory().getPath());
++			} else if (items.size() == 1) {
++				AppItem item = items.get(0);
++				Config.startApp(requireActivity(), item.getTitle(), item.getPathExt(), false);
++			}
+ 		}
+ 	}
+ 
+diff --git a/app/src/main/java/ru/playsoftware/j2meloader/config/Config.java b/app/src/main/java/ru/playsoftware/j2meloader/config/Config.java
+index 65cbe56..76a89d3 100644
+--- a/app/src/main/java/ru/playsoftware/j2meloader/config/Config.java
++++ b/app/src/main/java/ru/playsoftware/j2meloader/config/Config.java
+@@ -76,7 +76,7 @@ public class Config {
+ 
+ 	static {
+ 		Context context = ContextHolder.getAppContext();
+-		String appName = "J2ME-Loader";
++		String appName = "DiamondRush";
+ 		if (!BuildConfig.FULL_EMULATOR) {
+ 			appName = context.getString(R.string.app_name);
+ 		}
+@@ -142,7 +142,8 @@ public class Config {
+ 		String workDir = appDir.getParentFile().getParent();
+ 		File file = new File(workDir + Config.MIDLET_CONFIGS_DIR + appDir.getName());
+ 		if (showSettings || !file.exists()) {
+-			Intent intent = new Intent(ACTION_EDIT, Uri.parse(path),
++			// Sin ajustes previos se guardan los predeterminados y se arranca.
++			Intent intent = new Intent(showSettings ? ACTION_EDIT : Intent.ACTION_DEFAULT, Uri.parse(path),
+ 					context, ConfigActivity.class);
+ 			intent.putExtra(KEY_MIDLET_NAME, name);
+ 			intent.putExtra(KEY_START_ARGUMENTS, arguments);
+diff --git a/app/src/main/java/ru/playsoftware/j2meloader/config/ConfigActivity.java b/app/src/main/java/ru/playsoftware/j2meloader/config/ConfigActivity.java
+index 6358564..570b07e 100644
+--- a/app/src/main/java/ru/playsoftware/j2meloader/config/ConfigActivity.java
++++ b/app/src/main/java/ru/playsoftware/j2meloader/config/ConfigActivity.java
+@@ -182,7 +182,10 @@ public class ConfigActivity extends BaseActivity implements View.OnClickListener
+ 		defProfile = PreferenceManager.getDefaultSharedPreferences(getApplicationContext())
+ 				.getString(PREF_DEFAULT_PROFILE, null);
+ 		loadConfig();
+-		if (!params.isNew && !needShow) {
++		if (!needShow) {
++			if (params.isNew) {
++				ProfilesManager.saveConfig(params);
++			}
+ 			startMIDlet();
+ 			return;
+ 		}
+diff --git a/app/src/main/java/ru/playsoftware/j2meloader/config/ProfileModel.java b/app/src/main/java/ru/playsoftware/j2meloader/config/ProfileModel.java
+index 103b55b..732be2c 100644
+--- a/app/src/main/java/ru/playsoftware/j2meloader/config/ProfileModel.java
++++ b/app/src/main/java/ru/playsoftware/j2meloader/config/ProfileModel.java
+@@ -178,8 +178,8 @@ public class ProfileModel {
+ 		this.dir = dir;
+ 		isNew = true;
+ 		version = VERSION;
+-		screenWidth = 240;
+-		screenHeight = 320;
++		screenWidth = 320;
++		screenHeight = 240;
+ 		screenBackgroundColor = 0xD0D0D0;
+ 		screenScaleType = 1;
+ 		screenGravity = 1;
+diff --git a/app/src/main/java/ru/woesss/j2me/installer/AppInstaller.java b/app/src/main/java/ru/woesss/j2me/installer/AppInstaller.java
+index 4bf8ae5..8e13148 100644
+--- a/app/src/main/java/ru/woesss/j2me/installer/AppInstaller.java
++++ b/app/src/main/java/ru/woesss/j2me/installer/AppInstaller.java
+@@ -16,6 +16,7 @@
+ 
+ package ru.woesss.j2me.installer;
+ 
++import ru.playsoftware.j2meloader.BootLog;
+ import android.app.Application;
+ import android.net.Uri;
+ import android.util.Log;
+@@ -287,11 +288,14 @@ public class AppInstaller {
+ 				return;
+ 			}
+ 		}
++		BootLog.mark("conversion DEX: inicio");
+ 		try {
+ 			Main.main(new String[]{"--no-optimize", "--core-library",
+ 					"--output=" + tmpDir + Config.MIDLET_DEX_FILE,
+ 					srcJar.getAbsolutePath()});
++			BootLog.mark("conversion DEX: fin");
+ 		} catch (Throwable e) {
++			BootLog.mark("ERROR dexing\n" + android.util.Log.getStackTraceString(e));
+ 			throw new ConverterException("Dexing error", e);
+ 		}
+ 		if (manifest != null) {
+diff --git a/settings.gradle.kts b/settings.gradle.kts
+index e587a89..62309cf 100644
+--- a/settings.gradle.kts
++++ b/settings.gradle.kts
+@@ -21,5 +21,5 @@ dependencyResolutionManagement {
+         maven { url = uri("https://jitpack.io") }
+     }
+ }
+-rootProject.name = "J2ME Loader"
++rootProject.name = "DiamondRush"
+ include(":app", ":dexlib")
