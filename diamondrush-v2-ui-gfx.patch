@@ -1,0 +1,179 @@
+diff --git a/app/src/main/assets/shaders/scale2x.fsh b/app/src/main/assets/shaders/scale2x.fsh
+new file mode 100644
+index 0000000..73e2477
+--- /dev/null
++++ b/app/src/main/assets/shaders/scale2x.fsh
+@@ -0,0 +1,19 @@
++precision mediump float;
++uniform sampler2D sampler0;
++varying vec2 v_texcoord0;
++// Textura fija de 320x240. Usar con el filtro bilineal desactivado.
++const vec2 SIZE = vec2(320.0, 240.0);
++bool same(vec3 a, vec3 b) { return dot(abs(a - b), vec3(1.0)) < 0.01; }
++vec3 px(vec2 p) { return texture2D(sampler0, (p + 0.5) / SIZE).rgb; }
++void main() {
++    vec2 pos = v_texcoord0 * SIZE;
++    vec2 p = floor(pos);
++    vec2 q = step(0.5, fract(pos)) * 2.0 - 1.0;
++    vec3 e = px(p);
++    vec3 v = px(p + vec2(0.0, q.y));
++    vec3 h = px(p + vec2(q.x, 0.0));
++    vec3 ov = px(p - vec2(0.0, q.y));
++    vec3 oh = px(p - vec2(q.x, 0.0));
++    bool edge = same(v, h) && !same(v, oh) && !same(h, ov);
++    gl_FragColor = vec4(edge ? h : e, 1.0);
++}
+diff --git a/app/src/main/assets/shaders/scale2x.ini b/app/src/main/assets/shaders/scale2x.ini
+new file mode 100644
+index 0000000..9d3f4d9
+--- /dev/null
++++ b/app/src/main/assets/shaders/scale2x.ini
+@@ -0,0 +1,4 @@
++[Scale2x]
++Name=Scale2x (pixel art)
++Vertex=simple.vsh
++Fragment=scale2x.fsh
+diff --git a/app/src/main/java/javax/microedition/lcdui/Canvas.java b/app/src/main/java/javax/microedition/lcdui/Canvas.java
+index 451429a..375d355 100644
+--- a/app/src/main/java/javax/microedition/lcdui/Canvas.java
++++ b/app/src/main/java/javax/microedition/lcdui/Canvas.java
+@@ -477,6 +477,20 @@ public abstract class Canvas extends Displayable {
+ 				break;
+ 		}
+ 
++		if (scaleType == 3) {
++			// Múltiplo entero; si no cabe ni 1x, ajusta conservando la proporción.
++			int k = Math.min(displayWidth / width, scaledDisplayHeight / height);
++			if (k > 0) {
++				onWidth = width * k;
++				onHeight = height * k;
++			} else {
++				float f = Math.min((float) displayWidth / width, (float) scaledDisplayHeight / height);
++				onWidth = (int) (width * f);
++				onHeight = (int) (height * f);
++			}
++			scaleRatio = 100;
++		}
++
+ 		onWidth = onWidth * scaleRatio / 100;
+ 		onHeight = onHeight * scaleRatio / 100;
+ 
+diff --git a/app/src/main/java/javax/microedition/lcdui/keyboard/KeyMapper.java b/app/src/main/java/javax/microedition/lcdui/keyboard/KeyMapper.java
+index a349a77..c1cd2bf 100644
+--- a/app/src/main/java/javax/microedition/lcdui/keyboard/KeyMapper.java
++++ b/app/src/main/java/javax/microedition/lcdui/keyboard/KeyMapper.java
+@@ -432,6 +432,11 @@ public class KeyMapper {
+ 		map.append(KeyEvent.KEYCODE_DPAD_RIGHT, KEY_RIGHT);
+ 		map.append(KeyEvent.KEYCODE_ENTER, KEY_FIRE);
+ 		map.append(KeyEvent.KEYCODE_DEL, KEY_CLEAR);
++		map.put(KeyEvent.KEYCODE_BUTTON_A, KEY_FIRE);
++		map.put(KeyEvent.KEYCODE_BUTTON_SELECT, KEY_SOFT_LEFT);
++		map.put(KeyEvent.KEYCODE_BUTTON_START, KEY_SOFT_RIGHT);
++		map.put(KeyEvent.KEYCODE_BUTTON_L1, KEY_SOFT_LEFT);
++		map.put(KeyEvent.KEYCODE_BUTTON_R1, KEY_SOFT_RIGHT);
+ 		return map;
+ 	}
+ }
+diff --git a/app/src/main/java/javax/microedition/lcdui/keyboard/VirtualKeyboard.java b/app/src/main/java/javax/microedition/lcdui/keyboard/VirtualKeyboard.java
+index 701fc85..ac1fabb 100644
+--- a/app/src/main/java/javax/microedition/lcdui/keyboard/VirtualKeyboard.java
++++ b/app/src/main/java/javax/microedition/lcdui/keyboard/VirtualKeyboard.java
+@@ -80,6 +80,7 @@ public class VirtualKeyboard implements Overlay, Runnable {
+ 	private static final int TYPE_ARR_NUM = 4;
+ 	private static final int TYPE_NUMBERS = 5;
+ 	private static final int TYPE_ARROWS = 6;
++	private static final int TYPE_GAME = 7;
+ 
+ 	private static final float PHONE_KEY_ROWS = 5;
+ 	private static final float PHONE_KEY_SCALE_X = 2.0f;
+@@ -273,6 +274,24 @@ public class VirtualKeyboard implements Overlay, Runnable {
+ 	}
+ 
+ 	private void resetLayout(int variant) {
++		if (variant == TYPE_GAME) {
++			// Parte de "solo flechas" (oculta el resto) y separa cruceta y acción.
++			resetLayout(TYPE_ARROWS);
++			setSnap(KEY_DOWN_LEFT, SCREEN, RectSnap.INT_SOUTHWEST, false);
++			setSnap(KEY_DOWN, KEY_DOWN_LEFT, RectSnap.EXT_EAST, true);
++			setSnap(KEY_DOWN_RIGHT, KEY_DOWN, RectSnap.EXT_EAST, false);
++			setSnap(KEY_LEFT, KEY_DOWN_LEFT, RectSnap.EXT_NORTH, true);
++			setSnap(KEY_RIGHT, KEY_DOWN_RIGHT, RectSnap.EXT_NORTH, true);
++			setSnap(KEY_UP_LEFT, KEY_LEFT, RectSnap.EXT_NORTH, false);
++			setSnap(KEY_UP, KEY_UP_LEFT, RectSnap.EXT_EAST, true);
++			setSnap(KEY_UP_RIGHT, KEY_UP, RectSnap.EXT_EAST, false);
++			setSnap(KEY_FIRE, SCREEN, RectSnap.INT_SOUTHEAST, true);
++			setSnap(KEY_SOFT_LEFT, SCREEN, RectSnap.INT_NORTHWEST, true);
++			setSnap(KEY_SOFT_RIGHT, SCREEN, RectSnap.INT_NORTHEAST, true);
++			keyScales[8] = 1.5f; // grupo FIRE, ancho
++			keyScales[9] = 1.5f; // grupo FIRE, alto
++			return;
++		}
+ 		switch (variant) {
+ 			case TYPE_PHONE:
+ 				for (int j = 0, len = keyScales.length; j < len;) {
+diff --git a/app/src/main/java/ru/playsoftware/j2meloader/config/ConfigActivity.java b/app/src/main/java/ru/playsoftware/j2meloader/config/ConfigActivity.java
+index 570b07e..71aeb7f 100644
+--- a/app/src/main/java/ru/playsoftware/j2meloader/config/ConfigActivity.java
++++ b/app/src/main/java/ru/playsoftware/j2meloader/config/ConfigActivity.java
+@@ -453,6 +453,17 @@ public class ConfigActivity extends BaseActivity implements View.OnClickListener
+ 		spShaderAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, list);
+ 		spShaderAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+ 		binding.shaderSelector.setAdapter(spShaderAdapter);
++		for (String name : new String[]{"scale2x.ini", "scale2x.fsh", "simple.vsh"}) {
++			File target = new File(dir, name);
++			if (target.exists()) continue;
++			try (java.io.InputStream in = getAssets().open("shaders/" + name);
++				 java.io.OutputStream out = new java.io.FileOutputStream(target)) {
++				byte[] buffer = new byte[4096];
++				for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
++			} catch (java.io.IOException e) {
++				android.util.Log.w("Config", "No se pudo copiar " + name, e);
++			}
++		}
+ 		File[] files = dir.listFiles((f) -> f.isFile() && f.getName().toLowerCase(Locale.ROOT).endsWith(".ini"));
+ 		if (files != null) {
+ 			for (File file : files) {
+diff --git a/app/src/main/java/ru/playsoftware/j2meloader/config/ProfileModel.java b/app/src/main/java/ru/playsoftware/j2meloader/config/ProfileModel.java
+index 732be2c..c82059c 100644
+--- a/app/src/main/java/ru/playsoftware/j2meloader/config/ProfileModel.java
++++ b/app/src/main/java/ru/playsoftware/j2meloader/config/ProfileModel.java
+@@ -182,6 +182,8 @@ public class ProfileModel {
+ 		screenHeight = 240;
+ 		screenBackgroundColor = 0xD0D0D0;
+ 		screenScaleType = 1;
++		vkType = 7; // diseño Diamond Rush
++		orientation = 3; // horizontal
+ 		screenGravity = 1;
+ 		screenScaleRatio = 100;
+ 		screenScaleToFit = true;
+diff --git a/app/src/main/res/values/arrays.xml b/app/src/main/res/values/arrays.xml
+index 96e7210..9a6248e 100644
+--- a/app/src/main/res/values/arrays.xml
++++ b/app/src/main/res/values/arrays.xml
+@@ -36,6 +36,7 @@
+         <item>@string/pref_vk_type_arrows_numbers</item>
+         <item>@string/pref_vk_type_numbers</item>
+         <item>@string/pref_vk_type_arrows</item>
++        <item>@string/pref_vk_type_game</item>
+     </string-array>
+     <string-array name="pref_button_shape_entries">
+         <item>@string/pref_button_shape_oval</item>
+@@ -58,6 +59,7 @@
+         <item>@string/pref_screen_scale_type_none</item>
+         <item>@string/pref_screen_scale_type_fit</item>
+         <item>@string/pref_screen_scale_type_fill</item>
++        <item>@string/pref_screen_scale_type_integer</item>
+     </string-array>
+     <string-array name="pref_screen_gravity_entries" >
+         <item>@string/pref_screen_gravity_left</item>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index de8a187..bbb7663 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -319,4 +319,6 @@
+     <string name="alert_rewrite_profile">A profile named \"%1$s\" already exists.\nDo you want to overwrite it?</string>
+     <string name="msg_no_matches">No matches for \"%1$s\"</string>
+     <string name="msg_unsupported_soundbank">Unsupported soundbank, default bank is used!</string>
++    <string name="pref_vk_type_game">Diamond Rush</string>
++    <string name="pref_screen_scale_type_integer">Integer scaling</string>
+ </resources>
